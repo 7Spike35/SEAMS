@@ -1,0 +1,22 @@
+type: tool
+name: inspect_atomic_leaf
+description: >-
+  Reads one fixed atomic Harness leaf by leaf_id, including its exact source
+  locator, numbered source body, and dynamic-boundary status. Virtual create
+  atoms return their component scope instead of source lines. Use before
+  recommending or editing a leaf.
+input_schema:
+  type: object
+  properties:
+    leaf_id:
+      type: string
+      description: Exact leaf ID from the current atomic inventory or boundary.
+    context_lines:
+      type: integer
+      minimum: 0
+      maximum: 50
+      default: 2
+      description: Extra source lines on each side; must be between 0 and 50.
+  required: [leaf_id]
+  additionalProperties: false
+  $schema: http://json-schema.org/draft-07/schema#

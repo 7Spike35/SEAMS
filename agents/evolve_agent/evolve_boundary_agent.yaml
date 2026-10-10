@@ -1,0 +1,76 @@
+type: agent
+name: nexau_boundary_expansion_agent
+max_context_tokens: 100000
+system_prompt: ./evolve_prompt.md
+system_prompt_type: jinja
+tool_call_mode: openai
+# Boundary review is a compact controller decision, not an open-ended
+# repository investigation.  Keep a hard ceiling so a malformed review cannot
+# spend hours exploring evidence without submitting its decision.
+max_iterations: 40
+
+llm_config:
+  model: ${env.LLM_MODEL}
+  base_url: ${env.LLM_BASE_URL}
+  api_key: ${env.LLM_API_KEY}
+  max_tokens: 8192
+  temperature: 0.7
+  stream: true
+  api_type: openai_chat_completion
+
+sandbox_config:
+  type: local
+  work_dir: ${env.EVOLVE_WORK_DIR}
+
+# Boundary review is deliberately read-only. It can inspect the same evidence
+# as evolution, but its only state transition is the typed termination result.
+tools:
+  - name: get_batch_overview
+    yaml_path: ./tool_descriptions/get_batch_overview.tool.yaml
+    binding: tools.trajectory_tools:get_batch_overview
+  - name: list_trajectory_records
+    yaml_path: ./tool_descriptions/list_trajectory_records.tool.yaml
+    binding: tools.trajectory_tools:list_trajectory_records
+  - name: inspect_trajectory
+    yaml_path: ./tool_descriptions/inspect_trajectory.tool.yaml
+    binding: tools.trajectory_tools:inspect_trajectory
+  - name: search_trajectory_content
+    yaml_path: ./tool_descriptions/search_trajectory_content.tool.yaml
+    binding: tools.trajectory_tools:search_trajectory_content
+  - name: compare_trajectory_records
+    yaml_path: ./tool_descriptions/compare_trajectory_records.tool.yaml
+    binding: tools.trajectory_tools:compare_trajectory_records
+  - name: inspect_atomic_leaf
+    yaml_path: ./tool_descriptions/inspect_atomic_leaf.tool.yaml
+    binding: tools.trajectory_tools:inspect_atomic_leaf
+  - name: inspect_tool_usage_contract
+    yaml_path: ./tool_descriptions/inspect_tool_usage_contract.tool.yaml
+    binding: tools.trajectory_tools:inspect_tool_usage_contract
+  - name: submit_boundary_expansion
+    yaml_path: ./tool_descriptions/submit_boundary_expansion.tool.yaml
+    binding: tools.session_tools:submit_boundary_expansion
+
+stop_tools: [submit_boundary_expansion]
+
+skills:
+  - ./skills/nexau-evolution-guide
+
+middlewares:
+  - import: middleware.long_tool_output:LongToolOutputMiddleware
+    params:
+      max_output_chars: 10000
+      head_lines: 50
+      tail_lines: 30
+      head_chars: 5000
+      tail_chars: 5000
+  - import: middleware.context_compaction:ContextCompactionMiddleware
+    params:
+      max_context_tokens: 65000
+      auto_compact: true
+      threshold: 0.75
+      compaction_strategy: "tool_result_compaction"
+      keep_iterations: 10
+      emergency_compact_enabled: true
+
+tracers:
+  - import: nexau.archs.tracer.adapters.in_memory:InMemoryTracer

@@ -1,0 +1,25 @@
+type: tool
+name: inspect_tool_usage_contract
+description: >-
+  Shows exact inputs observed for one tool in the current batch and any
+  admissible actions/commands returned by the runtime. Use this before changing
+  a tool description, parameter guidance, or implementation. It reports
+  protocol evidence and does not infer a root cause or invent a grammar.
+input_schema:
+  type: object
+  properties:
+    tool_name:
+      type: string
+      minLength: 1
+      description: Exact tool name, such as alfworld_action.
+    task_result:
+      type: string
+      description: Optional aggregate task-result filter such as pass or fail.
+    limit:
+      type: integer
+      minimum: 1
+      maximum: 100
+      default: 30
+  required: [tool_name]
+  additionalProperties: false
+  $schema: http://json-schema.org/draft-07/schema#

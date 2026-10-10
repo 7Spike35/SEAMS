@@ -1,0 +1,12 @@
+type: tool
+name: get_batch_overview
+description: >-
+  Opens the current iteration's read-only trajectory environment and returns
+  batch coverage, result groups, timeout/missing-trace information, rollout IDs,
+  and observed tool-use counts. It performs no diagnosis. Start trajectory
+  investigation with this tool instead of reading trajectories.jsonl directly.
+input_schema:
+  type: object
+  properties: {}
+  additionalProperties: false
+  $schema: http://json-schema.org/draft-07/schema#

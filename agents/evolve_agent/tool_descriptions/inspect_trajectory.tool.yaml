@@ -1,0 +1,25 @@
+type: tool
+name: inspect_trajectory
+description: >-
+  Shows one rollout's goal, outcome, verifier evidence, exception, and a
+  paginated chronological sequence of assistant and tool events. The view is a
+  deterministic index of the lossless raw record and contains no inferred root cause.
+input_schema:
+  type: object
+  properties:
+    record_id:
+      type: string
+      description: Exact rollout ID returned by get_batch_overview or list_trajectory_records.
+    event_offset:
+      type: integer
+      minimum: 0
+      default: 0
+    event_limit:
+      type: integer
+      minimum: 1
+      maximum: 100
+      default: 20
+      description: Number of events in this page; must be between 1 and 100.
+  required: [record_id]
+  additionalProperties: false
+  $schema: http://json-schema.org/draft-07/schema#

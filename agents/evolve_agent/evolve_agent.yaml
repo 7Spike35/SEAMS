@@ -1,0 +1,113 @@
+type: agent
+name: nexau_evolution_agent
+max_context_tokens: 100000
+system_prompt: ./evolve_prompt.md
+system_prompt_type: jinja
+tool_call_mode: openai
+max_iterations: 500
+
+llm_config:
+  model: ${env.LLM_MODEL}
+  base_url: ${env.LLM_BASE_URL}
+  api_key: ${env.LLM_API_KEY}
+  max_tokens: 8192
+  temperature: 0.7
+  stream: true
+  api_type: openai_chat_completion
+
+
+sandbox_config:
+  type: local
+  work_dir: ${env.EVOLVE_WORK_DIR}
+
+tools:
+  - name: get_batch_overview
+    yaml_path: ./tool_descriptions/get_batch_overview.tool.yaml
+    binding: tools.trajectory_tools:get_batch_overview
+  - name: list_trajectory_records
+    yaml_path: ./tool_descriptions/list_trajectory_records.tool.yaml
+    binding: tools.trajectory_tools:list_trajectory_records
+  - name: inspect_trajectory
+    yaml_path: ./tool_descriptions/inspect_trajectory.tool.yaml
+    binding: tools.trajectory_tools:inspect_trajectory
+  - name: search_trajectory_content
+    yaml_path: ./tool_descriptions/search_trajectory_content.tool.yaml
+    binding: tools.trajectory_tools:search_trajectory_content
+  - name: compare_trajectory_records
+    yaml_path: ./tool_descriptions/compare_trajectory_records.tool.yaml
+    binding: tools.trajectory_tools:compare_trajectory_records
+  - name: inspect_atomic_leaf
+    yaml_path: ./tool_descriptions/inspect_atomic_leaf.tool.yaml
+    binding: tools.trajectory_tools:inspect_atomic_leaf
+  - name: inspect_tool_usage_contract
+    yaml_path: ./tool_descriptions/inspect_tool_usage_contract.tool.yaml
+    binding: tools.trajectory_tools:inspect_tool_usage_contract
+  - name: read_file
+    yaml_path: ./tool_descriptions/read_file.tool.yaml
+    binding: tools.file_tools:read_file
+  - name: edit_atomic_leaf
+    yaml_path: ./tool_descriptions/edit_atomic_leaf.tool.yaml
+    binding: tools.file_tools:edit_atomic_leaf
+  - name: write_file
+    yaml_path: ./tool_descriptions/write_file.tool.yaml
+    binding: tools.file_tools:write_file
+  - name: replace
+    yaml_path: ./tool_descriptions/replace.tool.yaml
+    binding: tools.file_tools:replace
+  - name: apply_patch
+    yaml_path: ./tool_descriptions/apply_patch.tool.yaml
+    binding: tools.file_tools:apply_patch
+  - name: search_file_content
+    yaml_path: ./tool_descriptions/search_file_content.tool.yaml
+    binding: tools.file_tools:search_file_content
+  - name: glob
+    yaml_path: ./tool_descriptions/Glob.tool.yaml
+    binding: tools.file_tools:glob
+  - name: list_directory
+    yaml_path: ./tool_descriptions/list_directory.tool.yaml
+    binding: tools.file_tools:list_directory
+  - name: run_shell_command
+    yaml_path: ./tool_descriptions/run_shell_command.tool.yaml
+    binding: tools.shell_tools:run_shell_command
+  - name: web_search
+    yaml_path: ./tool_descriptions/WebSearch.tool.yaml
+    binding: tools.web_tools:google_web_search
+  - name: web_read
+    yaml_path: ./tool_descriptions/WebFetch.tool.yaml
+    binding: tools.web_tools:web_fetch
+  - name: complete_task
+    yaml_path: ./tool_descriptions/complete_task.tool.yaml
+    binding: tools.session_tools:complete_task
+
+stop_tools: [complete_task]
+
+skills:
+  - ./skills/nexau-evolution-guide
+
+middlewares:
+  - import: middleware.long_tool_output:LongToolOutputMiddleware
+    params:
+      max_output_chars: 10000
+      head_lines: 50
+      tail_lines: 30
+      head_chars: 5000
+      tail_chars: 5000
+      bypass_tool_names:
+        - run_shell_command
+  - import: middleware.context_compaction:ContextCompactionMiddleware
+    params:
+      # 服务端 max-model-len = 163840（Qwen3-32B + RoPE）。
+      # nexau 的 token 估算器实测低估约 1.34x，因此把执行器上限和压缩触发点
+      # 都压在真实用量远低于 163840 的位置：
+      #   - 执行器 max_context_tokens 100000（估算）≈ 真实 ~134k，留足余量
+      #   - compaction 在估算 ~71250（真实 ~95k）触发，压缩旧 tool result，
+      #     远在 400 之前；keep_iterations 保留最近 10 轮。
+      max_context_tokens: 65000
+      auto_compact: true
+      threshold: 0.75
+      compaction_strategy: "tool_result_compaction"
+      keep_iterations: 10
+      emergency_compact_enabled: true
+
+tracers:
+  - import: nexau.archs.tracer.adapters.in_memory:InMemoryTracer

@@ -1,0 +1,21 @@
+type: tool
+name: compare_trajectory_records
+description: >-
+  Places two rollout outcomes and event sequences side-by-side. Prefer comparing
+  a passing and failing rollout of the same task. The tool reports observations
+  only and deliberately does not infer causality.
+input_schema:
+  type: object
+  properties:
+    left_record_id:
+      type: string
+    right_record_id:
+      type: string
+    event_limit:
+      type: integer
+      minimum: 1
+      maximum: 100
+      default: 30
+  required: [left_record_id, right_record_id]
+  additionalProperties: false
+  $schema: http://json-schema.org/draft-07/schema#

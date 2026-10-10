@@ -1,0 +1,23 @@
+type: tool
+name: submit_boundary_expansion
+description: >-
+  Finish the read-only boundary review. Select zero, one, or multiple currently
+  frozen atomic leaves to add to probationary B_t for the next iteration. An
+  empty list means the current boundary is sufficient. This does not edit the
+  workspace and cannot legalize writes from the completed evolution phase.
+input_schema:
+  type: object
+  properties:
+    leaf_ids:
+      type: array
+      items: {type: string}
+      uniqueItems: true
+      description: Frozen atomic leaf IDs to admit for the next iteration.
+    reason:
+      type: string
+      description: Concise reason why this set should or should not expand B_t.
+  required:
+    - leaf_ids
+    - reason
+  additionalProperties: false
+  $schema: http://json-schema.org/draft-07/schema#

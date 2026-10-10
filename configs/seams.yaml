@@ -1,0 +1,132 @@
+# SEAMS reference experiment. Set endpoints and dataset in .env.
+target_pass_rate: 1.01
+max_iterations: 60
+harbor_job_timeout_minutes: 0
+experiment_timeout_minutes: 0
+llm:
+  api_key: ${LLM_API_KEY}
+  base_url: ${LLM_BASE_URL}
+  model: ${LLM_MODEL}
+harbor:
+  agent: nexau
+  env: opensandbox
+  k: 1
+  n_concurrent: 10
+  force_build: false
+  timeout_multiplier: 2.0
+  agent_timeout_seconds: 3600
+  verifier_timeout_seconds: 900
+source_config_dir: agents/code_agent_simple
+agent_config_filename: code_agent.yaml
+evolution_control:
+  enabled: true
+  dynamic_boundary:
+    enabled: true
+    update_interval_stream_batches: 3
+    max_expand_per_update: 3
+    inactivity_penalty_updates: null
+    contract_score_threshold: -1
+    max_contract_per_update: 1
+    cooldown_updates: 2
+    crash_penalty: 2
+    initial_boundary:
+      mode: selected
+      selection:
+        exploration_target_fraction: 1.0
+        exploration_frontier_size: 1
+        exploration_max_stream_batches: 100
+        strategy: free_diff_attribution
+        pre_iterations: 25
+        parallelism: 1
+        probe_task_count: 4
+        frontier_size: 3
+        max_modifications_per_leaf: 2
+        stop_when_all_leaves_visited: true
+    mode: dynamic
+    seed:
+      include_long_term_memory: false
+      include_memory_policies: false
+      include_conservative_tool_guidance: false
+      leaf_ids: []
+      patterns: []
+      fraction: 0.5
+      random_seed: '20260813'
+    contraction_window: 5
+    contraction_min_failures: 3
+    max_probation_updates: null
+  stability:
+    enabled: true
+    probation_windows: 1
+    max_leaf_changes: null
+    max_independent_hypotheses: null
+    max_regressed_tasks: 1
+    max_exception_increase: 0
+    max_global_regression: 0.0
+    min_global_improvement: 0.0
+    min_fixed_tasks: 0
+    require_leaf_targets: true
+    auto_rollback: true
+    acceptance_mode: cumulative
+  periodic_full_evaluation:
+    enabled: true
+    interval_iterations: 10
+    moving_average_window: 3
+    selection_horizon: 10
+    manifest_partitions:
+    - stream
+    checkpoint_selection: smoothed
+    selection_scope: iteration_block
+code_agent_patch:
+  llm_config:
+    stream: false
+    api_type: openai_chat_completion
+    max_tokens: 32000
+    temperature: 0.6
+    top_p: 0.95
+    seed: 20260813
+    extra_body:
+      top_k: 20
+      chat_template_kwargs:
+        enable_thinking: true
+  max_context_tokens: 96000
+  max_iterations: 300
+  tool_call_mode: openai
+evolve_agent:
+  llm_config:
+    stream: false
+    api_type: openai_chat_completion
+    max_tokens: 8192
+    temperature: 0.6
+    top_p: 0.95
+    seed: 20260813
+    extra_body:
+      top_k: 20
+      chat_template_kwargs:
+        enable_thinking: true
+  max_context_tokens: 88000
+  tool_call_mode: openai
+_name: seams-selected-dynamic
+path: ${TB21_DATASET}
+vllm:
+  enabled: true
+  model: ${LLM_MODEL}
+  api_key: ${LLM_API_KEY}
+  actor:
+    base_url: ${ACTOR_BASE_URL}
+  evolve:
+    base_url: ${LLM_BASE_URL}
+evaluation:
+  backend: harbor
+  harbor:
+    task_schedule:
+      manifest_path: configs/terminal_bench/task-manifest-v2-1-cyclic-89.yaml
+      batch_size: 20
+      cyclic_stream: true
+      stream_order: manifest
+      seed: '20260813'
+experiment:
+  require_same_model: true
+  same_iteration_validation: true
+task_names: []
+evolution_strategy:
+  type: full

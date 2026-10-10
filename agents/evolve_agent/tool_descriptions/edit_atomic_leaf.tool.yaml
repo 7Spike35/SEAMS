@@ -1,0 +1,33 @@
+type: tool
+name: edit_atomic_leaf
+description: >-
+  Replaces only the complete body of one existing atomic leaf chosen by the
+  agent from the current editable inventory. The tool resolves the authoritative
+  file path and line span from the inventory and verifies that leaf_id is in
+  the current permission set (B_t during formal evolution; the full eligible
+  universe during initial-boundary exploration). Boundary marker lines are
+  preserved. Use general file tools for a multi-leaf change set or for content
+  owned by an admitted create atom.
+  You must actually call this tool to change the leaf; printing its name or a
+  JSON/code-block example in the final response does not execute the edit.
+input_schema:
+  type: object
+  properties:
+    leaf_id:
+      type: string
+      description: Exact eligible leaf ID from atomic_leaves.json.
+    new_body:
+      type: string
+      description: >-
+        Complete replacement contents for the selected leaf, without line-number
+        prefixes from inspect_atomic_leaf and without che-leaf marker lines. For
+        a Markdown section, provide only the section body; its existing heading
+        is preserved automatically. Do not add Markdown headings, even nested
+        ones: they create new leaf boundaries. Use paragraphs, bullets, or bold
+        labels inside the existing section instead. Creating a new section
+        requires the component's editable create atom and normal file tools.
+  required:
+    - leaf_id
+    - new_body
+  additionalProperties: false
+  $schema: http://json-schema.org/draft-07/schema#

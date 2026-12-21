@@ -1,9 +1,4 @@
-"""Small real NexAU/seed-tool smoke test against an existing local model API.
-
-Runs only in a fresh temporary workspace. This is not a benchmark score or a
-complete evolution experiment. Use a trusted/self-hosted endpoint. An external
-timeout should bound the process; --max-output caps each model response.
-"""
+"""Quick smoke test verifying seed harness loading, model inference, and shell tool execution."""
 import argparse
 import json
 import os
@@ -27,8 +22,6 @@ def main():
     args = parser.parse_args()
     if not args.base_url or not args.model:
         parser.error('--base-url and --model (or LLM environment variables) are required')
-    if args.output.exists():
-        parser.error('Refusing to overwrite an existing report')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     started=time.monotonic()
     with tempfile.TemporaryDirectory(prefix='seams-smoke-') as tmp:

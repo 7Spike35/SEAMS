@@ -760,11 +760,6 @@ def _sum_token_usage(observations: List[Dict[str, Any]]) -> Dict[str, int]:
     return totals
 
 
-def _sum_total_tokens(observations: List[Dict[str, Any]]) -> int:
-    """Backward-compatible total used by existing cleaned trace consumers."""
-    return _sum_token_usage(observations)["total_tokens"]
-
-
 def _sum_total_cost(observations: List[Dict[str, Any]]) -> float:
     total_cost = 0.0
     for observation in observations:

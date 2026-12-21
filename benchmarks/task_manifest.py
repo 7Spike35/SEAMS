@@ -53,24 +53,6 @@ class TaskReservation:
     def terminal(self) -> bool:
         return self.role == "heldout"
 
-    def evaluator_payload(self, manifest: TaskManifest) -> dict[str, Any]:
-        return {
-            "manifest_path": str(manifest.path),
-            "manifest_sha256": manifest.sha256,
-            "iteration": self.iteration,
-            "role": self.role,
-            "partition": self.partition,
-            "cursor_before": self.cursor_before,
-            "cursor_after": self.cursor_after,
-            "schedule_phase": self.schedule_phase,
-            "formal_iteration": self.formal_iteration,
-            "task_ids": [task.id for task in self.tasks],
-            "games": [
-                {"split": task.split, "game_file": task.game_file}
-                for task in self.tasks
-            ],
-        }
-
 
 def _resolve_path(value: str, manifest_path: Path) -> Path:
     expanded = Path(os.path.expandvars(os.path.expanduser(value)))

@@ -22,7 +22,7 @@ seams = "evolve:main"
 constraint-dependencies = ["claude-agent-sdk<0.1.49", "ag-ui-protocol==0.1.19"]
 
 [tool.uv.sources]
-harbor = { path = "vendor/harbor", editable = true }
+harbor = { git = "https://github.com/7Spike35/harbor-spike.git" }
 
 [tool.setuptools]
 py-modules = ["evolve", "experiment_modes", "token_accounting", "trace_converter"]

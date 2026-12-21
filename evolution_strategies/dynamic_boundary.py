@@ -1434,13 +1434,6 @@ class DynamicBoundaryController:
         return ranges
 
     @staticmethod
-    def _lines_covered(
-        lines: Iterable[int], ranges: Iterable[tuple[int, int]]
-    ) -> bool:
-        ranges = tuple(ranges)
-        return all(any(start <= line <= end for start, end in ranges) for line in lines)
-
-    @staticmethod
     def _lines_covered_or_blank(
         lines: Iterable[int],
         ranges: Iterable[tuple[int, int]],

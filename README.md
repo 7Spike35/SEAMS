@@ -3,6 +3,7 @@
 # SEAMS: Harness Self-Evolution with Adaptive Modification Scope
 
 <p align="center">
+  <a href="https://arxiv.org/abs/2612.44407"><img src="https://img.shields.io/badge/arXiv-2612.44407-B31B1B?style=flat-square" alt="SEAMS paper on arXiv"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.13+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.13+"></a>
   <a href="https://docs.astral.sh/uv/"><img src="https://img.shields.io/badge/uv-managed-DE5FE9?style=flat-square" alt="uv"></a>
   <a href="https://github.com/7Spike35/harbor-spike"><img src="https://img.shields.io/badge/Harbor-harbor--spike-2B6291?style=flat-square&logo=github" alt="Harbor Backend"></a>
@@ -76,14 +77,18 @@ Across three backbone models, SEAMS improves Terminal-Bench 2.1 **Pass@1 by +3.3
 
 ### Evolution Stability &amp; Generalization
 
-SEAMS avoids AHE's severe mid-run collapses across backbones and generalizes to both **held-out Terminal-Bench tasks (59/30 split)** and an **alternative seed harness (`mini-swe-agent`)** with lower execution token cost:
+Across all three backbones, SEAMS avoids the sharp mid-run performance drops seen with AHE.
 
 <p align="center">
   <img src="assets/training_curves.png" alt="Evolution trajectories across three models" width="100%">
 </p>
 
+On **held-out Terminal-Bench tasks (59/30 split)** and with **`mini-swe-agent` as the seed harness**, SEAMS matches or exceeds AHE's Pass@1 while using fewer execution tokens on both Qwen3.5 and DeepSeek.
+
 <p align="center">
-  <img src="assets/generalization.png" alt="Generalization on held-out split and mini-swe-agent" width="100%">
+  <a href="assets/generalization.pdf">
+    <img src="assets/generalization.png" alt="Pass@1 and execution tokens on the held-out split and with the mini-swe-agent seed harness (open PDF)" width="100%">
+  </a>
 </p>
 
 ---

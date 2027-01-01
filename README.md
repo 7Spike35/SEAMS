@@ -152,6 +152,20 @@ uv run --locked python scripts/check_config.py --check-dataset
 uv run --locked python evolve.py --config configs/seams.yaml
 ```
 
+Initial probing runs up to 25 probes in waves of five isolated processes.
+Each probe uses four tasks, so a wave can run up to 20 tasks at once.
+Set `evolution_control.dynamic_boundary.initial_boundary.selection.parallelism`
+in [`configs/seams.yaml`](configs/seams.yaml) to `1` for serial probing.
+Keep the original parallelism when resuming an incomplete selection.
+
+Workers start from the same seed harness and share the eligible components
+for the wave. They receive different suggestions when possible. Before paired
+evaluation, each worker reserves a visit for every component in its edit.
+If any component has reached its two-visit limit, the worker skips validation
+and the attempt still counts toward the probe budget. After each wave, the
+controller aggregates outcomes in probe order, applies hard-error exclusions,
+and stops if coverage is complete.
+
 Evolution artifacts, trajectories, scope histories, and periodic full-benchmark checkpoints are saved under `experiments/`.
 
 ### 3. Tests &amp; Smoke Check

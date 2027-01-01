@@ -22,12 +22,12 @@ evolution_control:
   enabled: true
   dynamic_boundary:
     enabled: true
-    update_interval_stream_batches: 3
+    update_interval_stream_batches: 1
     max_expand_per_update: 3
     inactivity_penalty_updates: null
     contract_score_threshold: -1
     max_contract_per_update: 1
-    cooldown_updates: 2
+    cooldown_updates: 1
     crash_penalty: 2
     initial_boundary:
       mode: selected
@@ -37,7 +37,7 @@ evolution_control:
         exploration_max_stream_batches: 100
         strategy: free_diff_attribution
         pre_iterations: 25
-        parallelism: 1
+        parallelism: 5
         probe_task_count: 4
         frontier_size: 3
         max_modifications_per_leaf: 2

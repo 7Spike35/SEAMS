@@ -19,7 +19,7 @@ import yaml
 from .boundary import changed_paths, snapshot_workspace
 from .dynamic_boundary import DynamicBoundaryController
 from .experiment_state import restore_workspace_snapshot
-from .free_selection import RETIRED_CHANGE_REJECTION_PREFIX
+from .free_selection import RETIRED_CHANGE_REJECTION_PREFIX, reserve_probe_visits
 from .leaves import (
     AtomicLeaf,
     LeafMutability,
@@ -449,13 +449,27 @@ class AtomicEvolutionRuntime:
                 if change.leaf_id in self.free_selection_blocked_leaf_ids
             }
         )
+        ledger = self.free_selection_worker.get("wave_visit_ledger")
+        if ledger and not blocked_changes:
+            # Peers may have claimed the last visit since this worker started.
+            # Reject a conflicting diff as a whole, without a hard-error lock.
+            blocked_changes = reserve_probe_visits(
+                Path(ledger),
+                (
+                    change.leaf_id
+                    for change in leaf_changes
+                    if change.leaf_id in schema
+                    and schema[change.leaf_id].mutability == LeafMutability.EVOLVABLE
+                ),
+                visit_cap=int(self.free_selection_worker["max_modifications_per_leaf"]),
+            )
         if blocked_changes:
             # Retired IDs are removed from the atomic inventory and guarded at
             # tool-call time. Recheck the completed semantic diff as a final
             # fail-closed barrier before paired validation.
             reason = (
                 RETIRED_CHANGE_REJECTION_PREFIX
-                + " containing previously retired regions: "
+                + " containing retired or fully reserved regions: "
                 + ", ".join(blocked_changes)
             )
             return self._reject_uncontrolled_candidate(

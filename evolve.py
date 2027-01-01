@@ -10,6 +10,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -5344,6 +5345,69 @@ def _validate_parallel_selection_artifact(payload: dict) -> None:
         )
 
 
+def _run_free_selection_wave(workers: list[dict], evolvable: set[str]) -> None:
+    """Start every isolated worker before waiting, then attribute in probe order."""
+    processes = []
+    try:
+        for worker in workers:
+            worker_name = Path(worker["experiment_dir"]).relative_to(
+                EXPERIMENTS_DIR.resolve()
+            )
+            with Path(worker["log_path"]).open("w", encoding="utf-8") as log:
+                process = subprocess.Popen(
+                    [
+                        sys.executable, str(Path(__file__).resolve()),
+                        "--config", worker["config_path"],
+                        "--experiment", str(worker_name),
+                    ],
+                    cwd=PROJECT_DIR,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    start_new_session=True,
+                )
+                processes.append(process)
+
+        failures = []
+        for worker, process in zip(workers, processes):
+            code = process.wait()
+            if code:
+                failures.append(
+                    f"pre-iteration {worker['pre_iteration']} exited {code}; "
+                    f"log={worker['log_path']}"
+                )
+    except BaseException:
+        # Do not leave live model / Harbor jobs after a failed launch or Ctrl-C.
+        for process in processes:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+        for process in processes:
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        raise
+    if failures:
+        raise RuntimeError("Free initial-boundary selection failed:\n" + "\n".join(failures))
+
+    for worker in workers:
+        try:
+            worker["outcome"] = _free_selection_worker_outcome(
+                Path(worker["experiment_dir"]),
+                pre_iteration=worker["pre_iteration"],
+                evolvable_leaf_ids=evolvable,
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                f"Free-selection pre-iteration {worker['pre_iteration']} "
+                f"could not be attributed: {exc}; log={worker['log_path']}"
+            ) from exc
+
+
 def _run_free_initial_boundary_selection(
     config: dict,
     config_path: str,
@@ -5414,14 +5478,14 @@ def _run_free_initial_boundary_selection(
         )
     if (
         pre_iterations < 1
-        or parallelism != 1
+        or parallelism < 1
         or probe_task_count != 4
         or max_modifications_per_leaf != 2
         or not stop_when_all_leaves_visited
     ):
         raise ValueError(
             "Free selected-boundary protocol requires a positive probe budget, "
-            "parallelism=1, "
+            "parallelism >= 1, "
             "probe_task_count=4, "
             "max_modifications_per_leaf=2, and "
             "stop_when_all_leaves_visited=true"
@@ -5500,6 +5564,11 @@ def _run_free_initial_boundary_selection(
                         "Free-selection resume source uses a different probe task "
                         f"count at pre-iteration {ordinal}"
                     )
+                if source_worker_meta.get("worker_concurrency", 1) != parallelism:
+                    raise RuntimeError(
+                        "Free-selection resume must use the original parallelism "
+                        "so probes share the same launch snapshots"
+                    )
                 outcome = _free_selection_worker_outcome(
                     source_worker_dir,
                     pre_iteration=ordinal,
@@ -5557,131 +5626,88 @@ def _run_free_initial_boundary_selection(
                 flush=True,
             )
 
-        for ordinal in range(len(worker_records) + 1, pre_iterations + 1):
-            progress_before_iteration = _free_selection_progress(
-                worker_records,
+        # A partial resume finishes the original wave using its launch snapshot.
+        # Completed probes within it still consume their reserved visit slots.
+        first_wave = (len(worker_records) // parallelism) * parallelism
+        for start in range(first_wave, pre_iterations, parallelism):
+            before = _free_selection_progress(
+                worker_records[:start],
                 max_modifications_per_leaf=max_modifications_per_leaf,
-                preselected_retired_leaf_ids=preselected_retired_leaf_ids,
             )
-            blocked_leaf_ids = list(
-                progress_before_iteration["blocked_leaf_ids"]
-            )
-            if set(progress_before_iteration["visited_leaf_ids"]) == evolvable:
+            if set(before["visited_leaf_ids"]) == evolvable:
                 early_terminated = True
                 break
-            soft_frontier = _soft_frontier_leaf_ids(
-                evolvable,
-                visited_leaf_ids=progress_before_iteration["visited_leaf_ids"],
-                blocked_leaf_ids=blocked_leaf_ids,
-                seed=seed,
-                frontier_size=soft_frontier_size,
-            )
-            print(
-                "[initial-boundary] launching serial free-exploration "
-                f"pre-iteration {ordinal}/{pre_iterations}",
-                flush=True,
-            )
-            worker_name = f"{parent_name}__free_pre_{ordinal:03d}"
-            worker_dir = EXPERIMENTS_DIR / worker_name
-            if worker_dir.exists():
-                raise RuntimeError(
-                    "Free-selection worker directory already exists without "
-                    f"a completed parent artifact: {worker_dir}"
+            end = min(start + parallelism, pre_iterations)
+            pending = range(len(worker_records) + 1, end + 1)
+            for ordinal in pending:
+                worker_dir = EXPERIMENTS_DIR / f"{parent_name}__free_pre_{ordinal:03d}"
+                if worker_dir.exists():
+                    raise RuntimeError(
+                        "Free-selection worker directory already exists without "
+                        f"a completed parent artifact: {worker_dir}"
+                    )
+
+            ledger = None
+            if parallelism > 1:
+                ledger = selection_root / f"visits_{start + 1:03d}.json"
+                counts = (
+                    resume_progress["visit_counts"]
+                    if start < resume_completed else before["visit_counts"]
                 )
-            worker_config = _free_selection_worker_config(
-                config,
-                pre_iteration=ordinal,
-                probe_task_count=probe_task_count,
-                worker_name=worker_name,
-                blocked_leaf_ids=blocked_leaf_ids,
-                leaf_schema=leaves,
-                soft_frontier_leaf_ids=soft_frontier,
-                visited_leaf_ids=progress_before_iteration["visited_leaf_ids"],
-                visit_counts=progress_before_iteration["visit_counts"],
-                permanently_locked_leaf_ids=progress_before_iteration[
-                    "permanently_locked_leaf_ids"
-                ],
-                visit_capped_leaf_ids=progress_before_iteration[
-                    "visit_capped_leaf_ids"
-                ],
-                max_modifications_per_leaf=max_modifications_per_leaf,
-            )
-            worker_config_path = config_dir / f"pre_iteration_{ordinal:03d}.yaml"
-            worker_config_path.write_text(
-                yaml.safe_dump(
-                    worker_config,
-                    sort_keys=False,
-                    allow_unicode=True,
-                ),
-                encoding="utf-8",
-            )
-            worker_log_path = log_dir / f"pre_iteration_{ordinal:03d}.log"
-            with worker_log_path.open("w", encoding="utf-8") as worker_log:
-                process = subprocess.Popen(
-                    [
-                        sys.executable,
-                        str(Path(__file__).resolve()),
-                        "--config",
-                        str(worker_config_path),
-                        "--experiment",
-                        worker_name,
-                    ],
-                    cwd=PROJECT_DIR,
-                    stdout=worker_log,
-                    stderr=subprocess.STDOUT,
-                    text=True,
+                ledger.write_text(json.dumps(counts), encoding="utf-8")
+
+            wave = []
+            for ordinal in pending:
+                worker_name = f"{parent_name}__free_pre_{ordinal:03d}"
+                worker_dir = EXPERIMENTS_DIR / worker_name
+                soft_frontier = _soft_frontier_leaf_ids(
+                    evolvable,
+                    visited_leaf_ids=before["visited_leaf_ids"],
+                    blocked_leaf_ids=before["blocked_leaf_ids"],
+                    seed=seed,
+                    frontier_size=soft_frontier_size,
+                    worker_index=ordinal - start - 1,
                 )
-                return_code = process.wait()
-            if return_code:
-                raise RuntimeError(
-                    "Serial free initial-boundary selection failed: "
-                    f"pre-iteration {ordinal} exited {return_code}; "
-                    f"log={worker_log_path}"
-                )
-            try:
-                outcome = _free_selection_worker_outcome(
-                    worker_dir,
+                worker_config = _free_selection_worker_config(
+                    config,
                     pre_iteration=ordinal,
-                    evolvable_leaf_ids=evolvable,
+                    probe_task_count=probe_task_count,
+                    worker_name=worker_name,
+                    leaf_schema=leaves,
+                    soft_frontier_leaf_ids=soft_frontier,
+                    max_modifications_per_leaf=max_modifications_per_leaf,
+                    **before,
                 )
-            except Exception as exc:
-                raise RuntimeError(
-                    "Serial free initial-boundary selection failed: "
-                    f"pre-iteration {ordinal} could not be attributed: "
-                    f"{type(exc).__name__}: {exc}; log={worker_log_path}"
-                ) from exc
-            worker_records.append(
-                {
+                meta = worker_config["_free_initial_boundary_worker"]
+                meta["worker_concurrency"] = parallelism
+                if ledger is not None:
+                    meta["wave_visit_ledger"] = str(ledger.resolve())
+                worker_config_path = config_dir / f"pre_iteration_{ordinal:03d}.yaml"
+                worker_config_path.write_text(
+                    yaml.safe_dump(worker_config, sort_keys=False, allow_unicode=True),
+                    encoding="utf-8",
+                )
+                worker_log_path = log_dir / f"pre_iteration_{ordinal:03d}.log"
+                wave.append({
                     "pre_iteration": ordinal,
                     "experiment_dir": str(worker_dir.resolve()),
                     "config_path": str(worker_config_path.resolve()),
                     "log_path": str(worker_log_path.resolve()),
-                    "task_schedule_path": str(
-                        (worker_dir / "task_schedule.json").resolve()
-                    ),
-                    "blocked_leaf_ids_at_launch": blocked_leaf_ids,
-                    "editable_leaf_ids_at_launch": sorted(
-                        evolvable - set(blocked_leaf_ids)
-                    ),
+                    "task_schedule_path": str((worker_dir / "task_schedule.json").resolve()),
+                    "blocked_leaf_ids_at_launch": meta["blocked_leaf_ids"],
+                    "editable_leaf_ids_at_launch": meta["editable_leaf_ids"],
                     "soft_frontier_leaf_ids_at_launch": soft_frontier,
-                    "outcome": outcome,
-                }
-            )
-            progress_after_iteration = _free_selection_progress(
-                worker_records,
-                max_modifications_per_leaf=max_modifications_per_leaf,
-                preselected_retired_leaf_ids=preselected_retired_leaf_ids,
-            )
+                })
+
             print(
-                "[initial-boundary] serial pre-iteration complete: "
-                f"visited={len(progress_after_iteration['visited_leaf_ids'])}/"
-                f"{len(evolvable)}, retired="
-                f"{len(progress_after_iteration['blocked_leaf_ids'])}",
+                "[initial-boundary] launching free-exploration probes "
+                f"{pending.start}-{end}/{pre_iterations}, "
+                f"visited={len(before['visited_leaf_ids'])}/{len(evolvable)}, "
+                f"retired={len(before['blocked_leaf_ids'])}",
                 flush=True,
             )
-            if set(progress_after_iteration["visited_leaf_ids"]) == evolvable:
-                early_terminated = len(worker_records) < pre_iterations
-                break
+            _run_free_selection_wave(wave, evolvable)
+            worker_records.extend(wave)
 
         qualified, permanently_locked, outcomes = _free_selection_summary(
             worker_records,
@@ -5714,7 +5740,10 @@ def _run_free_initial_boundary_selection(
         }
         artifact = {
             "schema_version": 6,
-            "from_phase": "serial_free_exploration_selection",
+            "from_phase": (
+                "parallel_free_exploration_selection" if parallelism > 1
+                else "serial_free_exploration_selection"
+            ),
             "to_phase": "harness_evolution",
             "selection": {
                 "qualified_leaf_ids": qualified,
@@ -5734,19 +5763,22 @@ def _run_free_initial_boundary_selection(
                     "positive_candidate_must_be_champion": True,
                     "hard_error_permanently_locks_changed_leaves": True,
                     "hard_error_overrides_nonnegative_attribution": True,
-                    "hard_error_retired_from_next_pre_iteration": True,
+                    "hard_error_retired_from_next_pre_iteration": parallelism == 1,
+                    "hard_error_retired_from_next_wave": parallelism > 1,
                     "validated_outcomes_visit_cap": True,
                     "max_modifications_per_leaf": max_modifications_per_leaf,
                     "preselected_retired_leaf_ids": sorted(
                         preselected_retired_leaf_ids
                     ),
-                    "visit_cap_applies_from_next_pre_iteration": True,
+                    "visit_cap_applies_from_next_pre_iteration": parallelism == 1,
+                    "reserve_visits_before_validation": parallelism > 1,
+                    "spread_soft_frontier": parallelism > 1,
                     "qualified_leaves_remain_selectable_until_visit_cap": True,
                     "stop_when_all_leaves_visited": True,
                     "probe_harness_retained": False,
                     "pre_iterations": pre_iterations,
                     "tasks_per_pre_iteration": probe_task_count,
-                    "execution_mode": "serial",
+                    "execution_mode": "parallel" if parallelism > 1 else "serial",
                     "worker_concurrency": parallelism,
                     "random_seed": seed,
                     "resume_source_experiment_dir": (
@@ -5789,6 +5821,7 @@ def _run_free_initial_boundary_selection(
                 worker_records, key=lambda item: int(item["pre_iteration"])
             ),
         }
+        _validate_parallel_selection_artifact(artifact)
         temporary = artifact_path.with_suffix(".json.tmp")
         temporary.write_text(
             json.dumps(artifact, ensure_ascii=False, indent=2, sort_keys=True)
@@ -5796,7 +5829,6 @@ def _run_free_initial_boundary_selection(
             encoding="utf-8",
         )
         temporary.replace(artifact_path)
-        _validate_parallel_selection_artifact(artifact)
         print(
             "[initial-boundary] free selection complete: "
             f"qualified={len(qualified)}, permanently_locked="

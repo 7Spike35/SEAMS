@@ -1,10 +1,12 @@
-"""Pure aggregation and validation for free-diff initial-boundary selection."""
+"""Visit reservation, aggregation and validation for free-diff initial selection."""
 
 from __future__ import annotations
 
 from collections import Counter
 import hashlib
+import json
 import math
+from pathlib import Path
 from typing import Any, Iterable
 
 
@@ -20,6 +22,7 @@ def soft_frontier_leaf_ids(
     blocked_leaf_ids: Iterable[str] = (),
     seed: str,
     frontier_size: int,
+    worker_index: int = 0,
 ) -> list[str]:
     """Return a deterministic recommendation, never a permission boundary."""
     visited = {str(item) for item in visited_leaf_ids}
@@ -36,7 +39,37 @@ def soft_frontier_leaf_ids(
             leaf_id,
         ),
     )
-    return ordered[: max(1, int(frontier_size))]
+    size = max(1, int(frontier_size))
+    if worker_index and ordered:
+        # Spread suggestions across a wave without partitioning write access.
+        start = worker_index * size % len(ordered)
+        ordered = ordered[start:] + ordered[:start]
+    return ordered[:size]
+
+
+def reserve_probe_visits(
+    ledger: Path, leaf_ids: Iterable[str], *, visit_cap: int
+) -> list[str]:
+    """Claim an entire candidate's visits before paired validation, or none.
+
+    Workers share only this small per-wave ledger. The lock must never span a
+    model call. The next wave starts from actual outcomes, not reservations.
+    """
+    import fcntl
+
+    changed = set(leaf_ids)
+    with ledger.open("r+", encoding="utf-8") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        counts = json.load(stream)
+        conflicts = sorted(k for k in changed if counts.get(k, 0) >= visit_cap)
+        if conflicts:
+            return conflicts
+        for key in changed:
+            counts[key] = counts.get(key, 0) + 1
+        stream.seek(0)
+        json.dump(counts, stream, sort_keys=True)
+        stream.truncate()
+    return []
 
 
 def summarize_free_selection(
@@ -240,6 +273,10 @@ def validate_free_selection_artifact(payload: dict[str, Any]) -> None:
         )
     if bounded_discovery:
         visited = set(progress["visited_leaf_ids"])
+        if criteria.get("reserve_visits_before_validation") and any(
+            count > visit_cap for count in progress["visit_counts"].values()
+        ):
+            raise RuntimeError("Free-selection artifact exceeds the per-leaf visit cap")
         untouched = set(coverage.get("untouched_leaf_ids", []))
         if not visited <= universe or untouched != universe - visited:
             raise RuntimeError("Bounded selection has inconsistent untouched atom coverage")
@@ -294,25 +331,26 @@ def validate_free_selection_artifact(payload: dict[str, Any]) -> None:
             count_all_validated_outcomes=count_all_validated_outcomes,
         )
         expected_blocked = set(prior_progress["blocked_leaf_ids"])
-        expected_frontier = soft_frontier_leaf_ids(
-            universe,
-            visited_leaf_ids=prior_progress["visited_leaf_ids"],
-            blocked_leaf_ids=expected_blocked,
-            seed=seed,
-            frontier_size=frontier_size,
-        )
         wave = workers[wave_start : wave_start + worker_concurrency]
         expected_ordinals = list(
             range(wave_start + 1, wave_start + len(wave) + 1)
         )
         if [int(item.get("pre_iteration", 0)) for item in wave] != expected_ordinals:
             raise RuntimeError("Free-selection artifact workers are not contiguous")
-        for worker in wave:
+        for index, worker in enumerate(wave):
             if set(worker.get("blocked_leaf_ids_at_launch", []) or []) != expected_blocked:
                 raise RuntimeError(
                     "Free-selection worker did not enforce prior-completion eligibility"
                 )
             if structured_coverage:
+                expected_frontier = soft_frontier_leaf_ids(
+                    universe,
+                    visited_leaf_ids=prior_progress["visited_leaf_ids"],
+                    blocked_leaf_ids=expected_blocked,
+                    seed=seed,
+                    frontier_size=frontier_size,
+                    worker_index=index if criteria.get("spread_soft_frontier") else 0,
+                )
                 if set(worker.get("editable_leaf_ids_at_launch", []) or []) != (
                     universe - expected_blocked
                 ):
